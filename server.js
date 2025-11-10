@@ -1,13 +1,16 @@
 const path = require('path');
+// reverted: no local persistence
 const express = require('express');
 const fetch = require('node-fetch');
 const cors = require('cors');
 require('dotenv').config();
+// reverted: no database client
 
 const app = express();
 const PORT = process.env.PORT || 3000;
 const API_BASE = 'https://v3.football.api-sports.io';
 const API_KEY = process.env.API_FOOTBALL_KEY;
+// reverted: no database uri
 
 if (!API_KEY) {
   console.error('Missing API_FOOTBALL_KEY in .env');
@@ -15,6 +18,11 @@ if (!API_KEY) {
 
 app.use(cors());
 app.use(express.json());
+// Auth and DB
+const { connectDatabase } = require('./config/db');
+const authRoutes = require('./routes/auth');
+const authMiddleware = require('./middleware/auth');
+
 app.use(express.static(path.join(__dirname, 'public')));
 
 // Sport → Base URL map (API-Sports family)
@@ -61,6 +69,14 @@ const categories = [
   }
 ];
 
+// Auth routes
+app.use('/', authRoutes);
+
+// Example protected route
+app.get('/api/me', authMiddleware, (req, res) => {
+  res.json({ authenticated: true, user: req.user });
+});
+
 // Retrieve sports list
 app.get('/api/sports', (req, res) => {
   try {
@@ -104,6 +120,8 @@ app.get('/api/categories', (req, res) => {
     res.status(500).json({ error: true, message: err.message });
   }
 });
+
+// reverted: removed auth and favorites persistence endpoints
 
 // Add a category (accepts body: { key, name, items })
 app.post('/api/categories', (req, res) => {
@@ -348,8 +366,46 @@ app.get('/api/fixture/:id/full', async (req, res) => {
   }
 });
 
-app.listen(PORT, () => {
-  console.log(`Server running on http://localhost:${PORT}`);
+// Start server after DB connection
+async function start() {
+  try {
+    if (!process.env.DATABASE_URL) {
+      console.error('❌ DATABASE_URL is not set in environment variables');
+      console.error('❌ Please set DATABASE_URL in your .env file');
+      console.error('❌ Authentication features will not work without a database connection');
+      process.exit(1);
+    }
+
+    // Connect to database - this is required for the app to work
+    await connectDatabase();
+    console.log('✓ Database connection established successfully');
+  } catch (err) {
+    console.error('❌ Failed to connect to database:', err.message);
+    console.error('❌ Please check your DATABASE_URL in .env file');
+    console.error('❌ Make sure you have run: npm run prisma:generate && npm run prisma:push');
+    console.error('❌ Server cannot start without database connection');
+    process.exit(1);
+  }
+
+  app.listen(PORT, () => {
+    console.log(`✓ Server running on http://localhost:${PORT}`);
+    console.log('✓ Ready to accept requests');
+  });
+}
+
+// Handle graceful shutdown
+process.on('SIGINT', async () => {
+  const { disconnectDatabase } = require('./config/db');
+  await disconnectDatabase();
+  process.exit(0);
 });
+
+process.on('SIGTERM', async () => {
+  const { disconnectDatabase } = require('./config/db');
+  await disconnectDatabase();
+  process.exit(0);
+});
+
+start();
 
 

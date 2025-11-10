@@ -55,28 +55,36 @@ function saveFavorites() {
 }
 function loadCurrentUser() {
   try {
-    const raw = localStorage.getItem('currentUser');
-    return raw ? JSON.parse(raw) : null;
+    const token = localStorage.getItem('authToken');
+    const userStr = localStorage.getItem('currentUser');
+    if (token && userStr) {
+      return JSON.parse(userStr);
+    }
+    return null;
   } catch { return null; }
 }
-function setCurrentUser(user) {
+
+function setCurrentUser(user, token) {
   currentUser = user;
-  if (user) localStorage.setItem('currentUser', JSON.stringify(user)); else localStorage.removeItem('currentUser');
+  if (user && token) {
+    localStorage.setItem('currentUser', JSON.stringify(user));
+    localStorage.setItem('authToken', token);
+  } else {
+    localStorage.removeItem('currentUser');
+    localStorage.removeItem('authToken');
+    currentUser = null;
+  }
   renderAuth();
 }
-function getUsersDb() {
-  try {
-    const raw = localStorage.getItem('usersDb');
-    return raw ? JSON.parse(raw) : [];
-  } catch { return []; }
+
+function getAuthToken() {
+  return localStorage.getItem('authToken');
 }
-function saveUsersDb(users) {
-  localStorage.setItem('usersDb', JSON.stringify(users));
-}
+
 function renderAuth() {
   if (!authUserEl) return;
   if (currentUser) {
-    authUserEl.textContent = currentUser.email;
+    authUserEl.textContent = currentUser.email || currentUser.username || 'User';
     btnSignIn.style.display = 'none';
     btnSignUp.style.display = 'none';
     btnLogout.style.display = '';
@@ -87,50 +95,203 @@ function renderAuth() {
     btnLogout.style.display = 'none';
   }
 }
+
+async function handleSignup(email, password, username) {
+  try {
+    const response = await fetch('/signup', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        email: email.trim().toLowerCase(),
+        password: password,
+        username: username || email.trim().toLowerCase().split('@')[0]
+      })
+    });
+
+    const data = await response.json();
+
+    if (!response.ok) {
+      throw new Error(data.message || 'Signup failed');
+    }
+
+    if (data.success && data.user && data.token) {
+      setCurrentUser(data.user, data.token);
+      closeAuth();
+      return true;
+    } else {
+      throw new Error('Invalid response from server');
+    }
+  } catch (error) {
+    console.error('Signup error:', error);
+    alert(error.message || 'Signup failed. Please try again.');
+    return false;
+  }
+}
+
+async function handleLogin(email, username, password) {
+  try {
+    const response = await fetch('/login', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        email: email ? email.trim().toLowerCase() : undefined,
+        username: username ? username.trim() : undefined,
+        password: password
+      })
+    });
+
+    const data = await response.json();
+
+    if (!response.ok) {
+      throw new Error(data.message || 'Login failed');
+    }
+
+    if (data.success && data.user && data.token) {
+      setCurrentUser(data.user, data.token);
+      closeAuth();
+      return true;
+    } else {
+      throw new Error('Invalid response from server');
+    }
+  } catch (error) {
+    console.error('Login error:', error);
+    alert(error.message || 'Login failed. Please check your credentials.');
+    return false;
+  }
+}
+
 function openAuth(type) {
   authModal.setAttribute('aria-hidden', 'false');
   if (type === 'signin') {
     authBody.innerHTML = `
       <h3>Sign in</h3>
-      <div class=\"status\">Use email + password (local only)</div>
-      <input id=\"authEmail\" type=\"email\" placeholder=\"Email\" style=\"width:100%;padding:8px;margin-top:8px;\"/>
-      <input id=\"authPass\" type=\"password\" placeholder=\"Password\" style=\"width:100%;padding:8px;margin-top:8px;\"/>
-      <button id=\"authSubmit\" style=\"margin-top:10px;\">Sign in</button>
+      <div class=\"status\" id=\"authStatus\">Use email or username + password</div>
+      <input id=\"authEmail\" type=\"email\" placeholder=\"Email or Username\" style=\"width:100%;padding:8px;margin-top:8px;box-sizing:border-box;\"/>
+      <input id=\"authPass\" type=\"password\" placeholder=\"Password\" style=\"width:100%;padding:8px;margin-top:8px;box-sizing:border-box;\"/>
+      <button id=\"authSubmit\" style=\"margin-top:10px;width:100%;\">Sign in</button>
+      <div id=\"authError\" style=\"color:red;margin-top:8px;display:none;\"></div>
     `;
-    document.getElementById('authSubmit').addEventListener('click', () => {
-      const email = document.getElementById('authEmail').value.trim().toLowerCase();
+    const submitBtn = document.getElementById('authSubmit');
+    const statusEl = document.getElementById('authStatus');
+    const errorEl = document.getElementById('authError');
+    
+    submitBtn.addEventListener('click', async () => {
+      const emailOrUsername = document.getElementById('authEmail').value.trim();
       const pass = document.getElementById('authPass').value;
-      const users = getUsersDb();
-      const user = users.find(u => u.email === email && u.pass === pass);
-      if (user) { setCurrentUser({ email }); closeAuth(); }
-      else { alert('Invalid credentials'); }
+      
+      if (!emailOrUsername || !pass) {
+        errorEl.textContent = 'Please enter email/username and password';
+        errorEl.style.display = 'block';
+        return;
+      }
+
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Signing in...';
+      statusEl.textContent = 'Connecting to server...';
+      errorEl.style.display = 'none';
+
+      // Try email first, then username
+      const isEmail = emailOrUsername.includes('@');
+      const success = await handleLogin(
+        isEmail ? emailOrUsername : undefined,
+        isEmail ? undefined : emailOrUsername,
+        pass
+      );
+
+      submitBtn.disabled = false;
+      submitBtn.textContent = 'Sign in';
+      statusEl.textContent = 'Use email or username + password';
+
+      if (!success) {
+        errorEl.textContent = 'Invalid credentials. Please try again.';
+        errorEl.style.display = 'block';
+      }
+    });
+
+    // Allow Enter key to submit
+    document.getElementById('authEmail').addEventListener('keypress', (e) => {
+      if (e.key === 'Enter') document.getElementById('authPass').focus();
+    });
+    document.getElementById('authPass').addEventListener('keypress', async (e) => {
+      if (e.key === 'Enter') submitBtn.click();
     });
   } else {
     authBody.innerHTML = `
       <h3>Sign up</h3>
-      <div class=\"status\">Creates a local account in this browser</div>
-      <input id=\"authEmail\" type=\"email\" placeholder=\"Email\" style=\"width:100%;padding:8px;margin-top:8px;\"/>
-      <input id=\"authPass\" type=\"password\" placeholder=\"Password\" style=\"width:100%;padding:8px;margin-top:8px;\"/>
-      <button id=\"authSubmit\" style=\"margin-top:10px;\">Create account</button>
+      <div class=\"status\" id=\"authStatus\">Create an account (saved to database)</div>
+      <input id=\"authUsername\" type=\"text\" placeholder=\"Username\" style=\"width:100%;padding:8px;margin-top:8px;box-sizing:border-box;\"/>
+      <input id=\"authEmail\" type=\"email\" placeholder=\"Email\" style=\"width:100%;padding:8px;margin-top:8px;box-sizing:border-box;\"/>
+      <input id=\"authPass\" type=\"password\" placeholder=\"Password\" style=\"width:100%;padding:8px;margin-top:8px;box-sizing:border-box;\"/>
+      <button id=\"authSubmit\" style=\"margin-top:10px;width:100%;\">Create account</button>
+      <div id=\"authError\" style=\"color:red;margin-top:8px;display:none;\"></div>
     `;
-    document.getElementById('authSubmit').addEventListener('click', () => {
+    const submitBtn = document.getElementById('authSubmit');
+    const statusEl = document.getElementById('authStatus');
+    const errorEl = document.getElementById('authError');
+    
+    submitBtn.addEventListener('click', async () => {
+      const username = document.getElementById('authUsername').value.trim();
       const email = document.getElementById('authEmail').value.trim().toLowerCase();
       const pass = document.getElementById('authPass').value;
-      if (!email || !pass) { alert('Enter email and password'); return; }
-      const users = getUsersDb();
-      if (users.some(u => u.email === email)) { alert('Email already exists'); return; }
-      users.push({ email, pass });
-      saveUsersDb(users);
-      setCurrentUser({ email });
-      closeAuth();
+      
+      if (!username || !email || !pass) {
+        errorEl.textContent = 'Please enter username, email, and password';
+        errorEl.style.display = 'block';
+        return;
+      }
+
+      if (pass.length < 6) {
+        errorEl.textContent = 'Password must be at least 6 characters';
+        errorEl.style.display = 'block';
+        return;
+      }
+
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Creating account...';
+      statusEl.textContent = 'Saving to database...';
+      errorEl.style.display = 'none';
+
+      const success = await handleSignup(email, pass, username);
+
+      submitBtn.disabled = false;
+      submitBtn.textContent = 'Create account';
+      statusEl.textContent = 'Create an account (saved to database)';
+
+      if (!success) {
+        // Error message is shown in handleSignup
+      }
+    });
+
+    // Allow Enter key to submit
+    document.getElementById('authUsername').addEventListener('keypress', (e) => {
+      if (e.key === 'Enter') document.getElementById('authEmail').focus();
+    });
+    document.getElementById('authEmail').addEventListener('keypress', (e) => {
+      if (e.key === 'Enter') document.getElementById('authPass').focus();
+    });
+    document.getElementById('authPass').addEventListener('keypress', async (e) => {
+      if (e.key === 'Enter') submitBtn.click();
     });
   }
 }
-function closeAuth() { authModal.setAttribute('aria-hidden', 'true'); }
+
+function closeAuth() { 
+  authModal.setAttribute('aria-hidden', 'true');
+  // Clear any error messages
+  const errorEl = document.getElementById('authError');
+  if (errorEl) errorEl.style.display = 'none';
+}
 
 btnSignIn?.addEventListener('click', () => openAuth('signin'));
 btnSignUp?.addEventListener('click', () => openAuth('signup'));
-btnLogout?.addEventListener('click', () => setCurrentUser(null));
+btnLogout?.addEventListener('click', () => {
+  setCurrentUser(null, null);
+  alert('Logged out successfully');
+});
 authClose?.addEventListener('click', closeAuth);
 authBackdrop?.addEventListener('click', closeAuth);
 
@@ -545,7 +706,52 @@ onlyFavsToggle?.addEventListener('change', () => currentTab === 'live' ? loadLiv
 const debounced = (fn, ms) => { let t; return (...args) => { clearTimeout(t); t = setTimeout(() => fn(...args), ms); }; };
 if (teamSearchInput) { teamSearchInput.addEventListener('input', debounced((e) => searchTeams(e.target.value), 300)); }
 
-renderAuth();
+// Verify token on page load
+async function verifyAuth() {
+  const token = getAuthToken();
+  if (!token) {
+    // Clear any stale user data
+    setCurrentUser(null, null);
+    return;
+  }
+
+  try {
+    const response = await fetch('/api/me', {
+      method: 'GET',
+      headers: {
+        'Authorization': `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      }
+    });
+
+    if (response.ok) {
+      const data = await response.json();
+      if (data.authenticated && data.user) {
+        // Token is valid, user is authenticated
+        setCurrentUser(data.user, token);
+        return;
+      }
+    }
+  } catch (error) {
+    console.error('Auth verification failed:', error);
+  }
+
+  // Token is invalid or expired, clear it
+  setCurrentUser(null, null);
+}
+
+// Clean up old localStorage data from previous version
+function cleanupOldLocalStorage() {
+  // Remove old usersDb if it exists (from previous local-only version)
+  if (localStorage.getItem('usersDb')) {
+    localStorage.removeItem('usersDb');
+    console.log('Cleaned up old local storage data');
+  }
+}
+
+// Initialize auth
+cleanupOldLocalStorage();
+verifyAuth(); // This will call renderAuth() via setCurrentUser()
 
 tabLive?.addEventListener('click', () => {
   currentTab = 'live';
