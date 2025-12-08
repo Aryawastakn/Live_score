@@ -22,6 +22,7 @@ app.use(express.json());
 const { connectDatabase } = require('./config/db');
 const authRoutes = require('./routes/auth');
 const authMiddleware = require('./middleware/auth');
+const { startMonitor } = require('./services/monitor');
 
 app.use(express.static(path.join(__dirname, 'public')));
 
@@ -320,6 +321,17 @@ app.get('/api/fixture/:id', async (req, res) => {
   }
 });
 
+
+// Fixture predictions (betting probability)
+app.get('/api/fixture/:id/predictions', async (req, res) => {
+  try {
+    const data = await apiGet('/predictions', { fixture: req.params.id });
+    res.json(data);
+  } catch (err) {
+    res.status(500).json({ error: true, message: err.message });
+  }
+});
+
 // Fixture statistics
 app.get('/api/fixture/:id/statistics', async (req, res) => {
   try {
@@ -379,6 +391,9 @@ async function start() {
     // Connect to database - this is required for the app to work
     await connectDatabase();
     console.log('✓ Database connection established successfully');
+
+    // Start background monitor
+    startMonitor();
   } catch (err) {
     console.error('❌ Failed to connect to database:', err.message);
     console.error('❌ Please check your DATABASE_URL in .env file');

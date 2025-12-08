@@ -7,6 +7,8 @@ const lineupsEl = document.getElementById('lineups');
 const playersEl = document.getElementById('players');
 const eventsEl = document.getElementById('events');
 
+const predictionsEl = document.getElementById('predictions');
+
 let refreshTimer = null;
 
 if (!id) {
@@ -54,7 +56,7 @@ function renderEvents(fix) {
   const events = f?.events || [];
   if (!events.length) { eventsEl.innerHTML = '<h3>Events</h3><div class="status">No events</div>'; return; }
   const items = events.map(ev => {
-    const t = ev.time?.elapsed ? ev.time.elapsed+"'" : '';
+    const t = ev.time?.elapsed ? ev.time.elapsed + "'" : '';
     const team = ev.team?.name || '';
     const type = ev.detail || ev.type || '';
     const player = ev.player?.name || '';
@@ -120,6 +122,35 @@ function renderPlayers(players) {
   playersEl.innerHTML = '<h3>Players</h3>' + blocks;
 }
 
+function renderPredictions(predictions) {
+  const data = predictions.response || [];
+  if (!data.length) { predictionsEl.innerHTML = '<h3>Betting Probability</h3><div class="status">No predictions available</div>'; return; }
+  const p = data[0];
+  const percent = p.predictions?.percent || {};
+  const advice = p.predictions?.advice || '';
+
+  predictionsEl.innerHTML = `
+      <h3>Betting Probability</h3>
+      <div class="match-card" style="margin-top:8px;">
+         <div class="status" style="font-size: 1.1em; color: #fff; margin-bottom: 10px;">${advice}</div>
+         <div style="display: flex; justify-content: space-around; background: rgba(255,255,255,0.05); padding: 10px; border-radius: 8px;">
+            <div style="text-align: center;">
+                <div style="font-size: 0.9em; color: var(--muted);">Home</div>
+                <div style="font-size: 1.2em; font-weight: bold; color: var(--success);">${percent.home || '-'}</div>
+            </div>
+            <div style="text-align: center;">
+                <div style="font-size: 0.9em; color: var(--muted);">Draw</div>
+                <div style="font-size: 1.2em; font-weight: bold; color: #ffd700;">${percent.draw || '-'}</div>
+            </div>
+            <div style="text-align: center;">
+                <div style="font-size: 0.9em; color: var(--muted);">Away</div>
+                <div style="font-size: 1.2em; font-weight: bold; color: var(--danger);">${percent.away || '-'}</div>
+            </div>
+         </div>
+      </div>
+    `;
+}
+
 async function safeFetchJson(url) {
   try {
     const res = await fetch(url);
@@ -136,11 +167,14 @@ async function safeFetchJson(url) {
 async function loadAll() {
   statusEl.textContent = 'Loading…';
 
-  const [fixture, statistics, lineups, players] = await Promise.all([
+  const [fixture, statistics, lineups, players, predictions] = await Promise.all([
     safeFetchJson(`/api/fixture/${id}`),
     safeFetchJson(`/api/fixture/${id}/statistics`),
     safeFetchJson(`/api/fixture/${id}/lineups`),
-    safeFetchJson(`/api/fixture/${id}/players`)
+    safeFetchJson(`/api/fixture/${id}/statistics`),
+    safeFetchJson(`/api/fixture/${id}/lineups`),
+    safeFetchJson(`/api/fixture/${id}/players`),
+    safeFetchJson(`/api/fixture/${id}/predictions`)
   ]);
 
   if (fixture.__error) {
@@ -169,6 +203,12 @@ async function loadAll() {
     renderPlayers(players);
   }
 
+  if (predictions.__error) {
+    predictionsEl.innerHTML = `<h3>Predictions</h3><div class="status">${predictions.__error}</div>`;
+  } else {
+    renderPredictions(predictions);
+  }
+
   // Auto-refresh every 30s while match is not finished
   try {
     const f = (fixture.response || [])[0];
@@ -177,7 +217,7 @@ async function loadAll() {
     if (short && short !== 'FT' && short !== 'AET' && short !== 'PEN') {
       refreshTimer = setInterval(loadAll, 30000);
     }
-  } catch {}
+  } catch { }
 
   statusEl.textContent = '';
 }
